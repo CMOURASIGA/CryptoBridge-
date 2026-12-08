@@ -30,12 +30,16 @@ export class MercadoBitcoinAdapter implements ExchangeAdapter {
     if (!row || typeof row.last !== 'string' || typeof row.buy !== 'string' || typeof row.sell !== 'string') {
       throw new ProviderError('INVALID_PROVIDER_RESPONSE', 'Ticker values were not available in the expected format.');
     }
-    const valid = [row.last, row.buy, row.sell].every(v => /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v as string) && Number.isFinite(Number(v)) && Number(v) >= 0);
+    const valid = [row.last, row.buy, row.sell].every(v => /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v as string) && Number.isFinite(Number(v)) && Number(v) > 0);
     if (!valid) throw new ProviderError('INVALID_PROVIDER_RESPONSE', 'Ticker contains invalid prices.');
-    // The provider documentation currently gives inconsistent timestamp units; avoid guessing.
-    const sourceTimestamp = typeof row.date === 'number' && Number.isFinite(row.date)
-      ? new Date(row.date > 1e17 ? row.date / 1e6 : row.date > 1e14 ? row.date / 1e3 : row.date > 1e11 ? row.date : row.date * 1000).toISOString()
-      : null;
+    // Keep missing or implausible source timestamps distinct from retrieval time.
+    const raw = row.date;
+    const ms = typeof raw === 'number' && Number.isFinite(raw)
+      ? (raw > 1e17 ? raw / 1e6 : raw > 1e14 ? raw / 1e3 : raw > 1e11 ? raw : raw * 1000)
+      : NaN;
+    const now = Date.now();
+    const sourceTimestamp = Number.isFinite(ms) && ms >= Date.UTC(2010,0,1) && ms <= now + 300000
+      ? new Date(ms).toISOString() : null;
     return { exchange: this.id, pair, currency: 'BRL', last: row.last, buy: row.buy, sell: row.sell, sourceTimestamp, fetchedAt: new Date().toISOString() };
   }
 }
