@@ -41,7 +41,14 @@ async function run(){
  const ticker=await call('tools/call',{name:'get_ticker',arguments:{pair:'BTC-BRL'}});
  if(ticker.isError) throw Error('Ticker failed: '+ticker.content?.[0]?.text);
  const t=JSON.parse(ticker.content[0].text);
- assert.equal(t.exchange,'mercado_bitcoin');assert.equal(t.pair,'BTC-BRL');assert.ok(t.fetchedAt);
+ assert.equal(t.exchange,'mercado_bitcoin');assert.equal(t.pair,'BTC-BRL');assert.ok(Number.isFinite(Date.parse(t.fetchedAt)));
+ for(const field of ['last','buy','sell']) assert.ok(Number.isFinite(Number(t[field]))&&Number(t[field])>0,'invalid MB '+field);
+ const analysis=await call('tools/call',{name:'analyze_market_reference',arguments:{pair:'BTC-BRL',days:90}});
+ if(analysis.isError) throw Error('CoinGecko historical analysis failed: '+analysis.content?.[0]?.text);
+ const a=JSON.parse(analysis.content[0].text);
+ assert.ok(a && typeof a==='object' && !Array.isArray(a),'invalid analysis payload');
+ console.log('CoinGecko historical analysis returned successfully.');
+
  console.log(JSON.stringify({server:initialized.serverInfo,tools:names,ticker:{pair:t.pair,price:t.last,fetchedAt:t.fetchedAt},previewSafe:!p.executed},null,2));
 }
 run().catch(e=>{console.error(e.message);process.exitCode=1;});
