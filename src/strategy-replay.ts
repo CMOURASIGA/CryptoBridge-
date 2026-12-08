@@ -40,5 +40,5 @@ export function replay(points:readonly Point[],rule:Rule,initial=100000n,fee=100
   history.push(Number(p.priceCents));pending=signal(rule,history,units>0n);
  }
  const last=points.at(-1)!;
- return {rule,mode:'HISTORICAL_SIMULATION_ONLY',initial,fee,halfSpread,slippage,fills,...wallet.snapshot(last.priceCents,last.timestamp)};
+ return {rule,replayMode:'HISTORICAL_SIMULATION_ONLY',initial,fee,halfSpread,slippage,fills,...wallet.snapshot(last.priceCents,last.timestamp)};
 }
