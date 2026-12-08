@@ -1,6 +1,6 @@
 'use client';
 import {useState} from 'react';
-import LivePaper from './live-paper';
+import LivePaper from './live-paper.js';
 import {replay,type Rule} from '../src/strategy-replay.js';
 
 const points=Array.from({length:180},(_,i)=>({timestamp:Date.UTC(2025,0,1+i),priceCents:BigInt(Math.round(50000000+8000000*Math.sin(i/12)+35000*i))}));
