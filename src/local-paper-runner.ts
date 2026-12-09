@@ -15,7 +15,7 @@ export async function readJournal(dir:string):Promise<Journal>{
 async function save(dir:string,j:Journal){const file=join(dir,'journal.json');await writeFile(file+'.tmp',JSON.stringify(j,null,2),{mode:0o600});await rename(file+'.tmp',file);}
 export function display(j:Journal){
  const s=paperSummary(j.paper);
- return JSON.stringify({mode:'SIMULATED_ONLY',cycles:j.cycles,lastExecution:j.lastExecution,status:j.status,reason:j.reason,lastValidQuote:j.paper.observations.at(-1)?.quote??null,valuation:'last accepted observation, not necessarily current',...s},(_,v)=>typeof v==='bigint'?v.toString():v,2);
+ return JSON.stringify({runnerMode:'SIMULATED_ONLY',cycles:j.cycles,lastExecution:j.lastExecution,status:j.status,reason:j.reason,lastValidQuote:j.paper.observations.at(-1)?.quote??null,valuation:'last accepted observation, not necessarily current',...s},(_,v)=>typeof v==='bigint'?v.toString():v,2);
 }
 export async function runLocalPaper(options:{dir:string;intervalMs:number;maxCycles?:number;getQuote?:()=>Promise<Ticker>;now?:()=>number;signal?:AbortSignal;onCycle?:(j:Journal)=>void}){
  const {dir,intervalMs,signal}=options;
