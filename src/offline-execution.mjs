@@ -17,12 +17,22 @@ function validate(s){
  if(s.orders.filter(o=>!terminal(o.state)).length>1)fail('INVALID_JOURNAL');
  return s;
 }
-// Only an in-memory fictitious adapter can be constructed by this module.
+// Only a fictitious adapter can be constructed by this module.
 // It has no URL, network transport, credentials or production mode.
 export class FictionalAdapter{
  #orders=new Map();
  #submits=0;
  #scenario;
+ #dir;
+ async attach(dir){
+  this.#dir=dir;
+  try{const rows=JSON.parse(await readFile(join(dir,'offline-fixture.json'),'utf8'));if(!Array.isArray(rows))fail('INVALID_FIXTURE_STORE');this.#orders=new Map(rows.map(r=>{if(!validId(r.id)||!['FILLED','PARTIAL','REJECTED'].includes(r.state)||!Number.isSafeInteger(r.filled)||r.filled<0)fail('INVALID_FIXTURE_STORE');return [r.id,r];}));if(this.#orders.size!==rows.length)fail('INVALID_FIXTURE_STORE');}catch(e){if(e.code!=='ENOENT')throw e;this.#orders=new Map();}
+ }
+ async persist(){
+  if(!this.#dir)fail('FIXTURE_NOT_ATTACHED');
+  const path=join(this.#dir,'offline-fixture.json'),tmp=path+'.'+randomUUID();
+  let f;try{f=await open(tmp,'wx',0o600);await f.writeFile(JSON.stringify([...this.#orders.values()]));await f.sync();await f.close();f=undefined;await rename(tmp,path);}finally{if(f)await f.close();await unlink(tmp).catch(()=>{});}
+ }
  constructor(scenario='FILLED'){
   if(!['FILLED','TIMEOUT_AFTER_ACCEPT','TIMEOUT_BEFORE_ACCEPT','PARTIAL','REJECTED'].includes(scenario))fail('INVALID_FIXTURE');
   this.#scenario=scenario;
@@ -36,6 +46,7 @@ export class FictionalAdapter{
   const filled=state==='FILLED'?i.units:state==='PARTIAL'?Math.floor(i.units/2):0;
   const r={id:i.id,state,filled};
   this.#orders.set(i.id,r);
+  await this.persist();
   if(this.#scenario==='TIMEOUT_AFTER_ACCEPT')fail('FIXTURE_TIMEOUT');
   return structuredClone(r);
  }
@@ -53,6 +64,7 @@ export async function openOfflineEngine({dir,enabled=false,adapter}={}){
  try{
   try{state=validate(JSON.parse(await readFile(path,'utf8')));}
   catch(e){if(e.code!=='ENOENT')throw e;state={version:1,stopped:false,orders:[]};}
+  await adapter.attach(dir);
  }catch(e){await lock.close();await unlink(lockPath);throw e;}
  async function persist(next){
   validate(next);
