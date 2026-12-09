@@ -33,7 +33,7 @@ export async function offlineEmaCycle({dir,limits,ticks,enabled=false,scenario='
   const saved=engine.snapshot();
   if(saved.cycle!==undefined){
    const v=saved.cycle as {version:number;limits:Limits;history:number[];last:number;day:string;baseline:string};
-   if(!v||v.version!==1||!v.limits||Object.keys(limits).some(k=>limits[k as keyof Limits]!==v.limits[k as keyof Limits])||!Array.isArray(v.history)||!v.history.every(p=>Number.isFinite(p)&&p>0)||!Number.isSafeInteger(v.last)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(v.day)||typeof v.baseline!=='string'||!/^\\d+$/.test(v.baseline))throw Error('INVALID_CYCLE_CHECKPOINT');
+   if(!v||v.version!==1||!v.limits||Object.keys(limits).some(k=>limits[k as keyof Limits]!==v.limits[k as keyof Limits])||!Array.isArray(v.history)||!v.history.every(p=>Number.isFinite(p)&&p>0)||!Number.isSafeInteger(v.last)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v.day)||typeof v.baseline!=='string'||!/^[0-9]+$/.test(v.baseline))throw Error('INVALID_CYCLE_CHECKPOINT');
    history=v.history;last=v.last;day=v.day;baseline=BigInt(v.baseline);
   }else if(saved.orders.length)throw Error('EXISTING_SESSION_REQUIRES_REVIEW');
   if(saved.orders.some(o=>o.state!=='FILLED'&&o.state!=='REJECTED')){
