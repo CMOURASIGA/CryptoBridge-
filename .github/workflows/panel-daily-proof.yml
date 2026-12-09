@@ -1,0 +1,34 @@
+name: Panel daily proof
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/panel-daily-proof.yml'
+      - 'tests/panel-daily-proof.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-dom:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Verify rendered progress and discarded quote
+        shell: pwsh
+        run: |
+          $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) { throw 'Existing Chromium browser not found' }
+          $env:PANEL_BROWSER = $chrome
+          npx tsx tests/panel-daily-proof.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-daily-proof
+          path: panel-daily-proof.png
+          retention-days: 1
