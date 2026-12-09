@@ -1,0 +1,65 @@
+name: Temporary paper session
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/temporary-paper-session.yml'
+permissions:
+  contents: read
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --no-audit --no-fund --cache "$(mktemp -d)" --prefer-online --loglevel=error
+      - name: Isolated public paper session (maximum 45 minutes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          export PAPER_SESSION_DIR="$dir"
+          node --import tsx --input-type=module <<'JS'
+          import {runLocalPaper,readJournal,display} from './src/local-paper-runner.ts';
+          const dir=process.env.PAPER_SESSION_DIR;
+          const begin=Date.now();
+          const controller=new AbortController();
+          const timer=setTimeout(()=>controller.abort(),45*60*1000);
+          const discarded={};
+          let accepted=0, cycles=0, error=null;
+          const firstReported=new Set();
+          function summarize(j){
+            const s=JSON.parse(display(j));
+            return s.comparison.map(a=>{
+              const e=a.entries[0];
+              const o=e?j.paper.observations.find(o=>o.observedAt===e.timestamp):null;
+              let friction=null;
+              if(e&&o){
+                const reference=BigInt(Math.floor(Number(o.quote.last)*100));
+                const execution=BigInt(e.priceCents);
+                friction=String(((execution>reference?execution-reference:reference-execution)*BigInt(e.units)+99999999n)/100000000n);
+              }
+              return {strategy:a.rule,operations:a.entries.length,feesTotalCents:a.feesPaidCents,firstOperation:e?{side:e.side,timestamp:new Date(e.timestamp).toISOString(),grossCents:e.grossCents,feeCents:e.feeCents,estimatedSpreadAndSlippageCents:friction}:null,reason:e?null:a.reason??(s.guard.stopped?s.guard.reason:a.observations<35?'WARMUP_INCOMPLETE':a.rule==='EMA'?'NO_EMA_ENTRY_SIGNAL':'NO_FILL_RECORDED')};
+            });
+          }
+          try{
+            await runLocalPaper({dir,intervalMs:30000,signal:controller.signal,onCycle:j=>{
+              cycles=j.cycles;accepted=j.paper.observations.length;
+              if(j.status!=='FRESH'){const reason=j.reason??'UNKNOWN';discarded[reason]=(discarded[reason]??0)+1;}
+              console.log('SESSION_PROGRESS',JSON.stringify({elapsedSeconds:Math.floor((Date.now()-begin)/1000),cycles,accepted,discarded:cycles-accepted,reasons:discarded}));
+              for(const a of summarize(j)){if(a.firstOperation&&!firstReported.has(a.strategy)){firstReported.add(a.strategy);console.log('FIRST_VIRTUAL_OPERATION',JSON.stringify(a));}}
+            }});
+          }catch(e){error=e instanceof Error?e.message:String(e);}
+          finally{clearTimeout(timer);}
+          const journal=await readJournal(dir);
+          console.log('SESSION_RESULT',JSON.stringify({durationSeconds:Math.round((Date.now()-begin)/1000),cycles:journal.cycles,accepted:journal.paper.observations.length,discarded:journal.cycles-journal.paper.observations.length,reasons:discarded,strategies:summarize(journal),error}));
+          if(error)process.exitCode=1;
+          JS
