@@ -1,0 +1,23 @@
+name: Windows lock recovery
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/windows-lock-recovery.yml'
+      - 'src/local-runner-lock.ts'
+      - 'tests/local-lock-recovery.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-lock:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx tsx --test tests/local-lock-recovery.test.ts
