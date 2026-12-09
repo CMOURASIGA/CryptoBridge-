@@ -54,7 +54,10 @@ export class FictionalAdapter{
 }
 // No default activation; caller must explicitly choose offline fixtures.
 // A stale writer lock is intentionally not reclaimed in this increment.
-export async function openOfflineEngine({dir,enabled=false,adapter}={}){
+/**
+ * @param {{dir:string, enabled?:boolean, adapter:FictionalAdapter}} options
+ */
+export async function openOfflineEngine({dir,enabled=false,adapter}){
  if(enabled!==true||!dir||Object.getPrototypeOf(adapter??{})!==FictionalAdapter.prototype)fail('OFFLINE_DISABLED');
  await mkdir(dir,{recursive:true,mode:0o700});
  const lockPath=join(dir,'offline-writer.lock');
@@ -89,6 +92,7 @@ export async function openOfflineEngine({dir,enabled=false,adapter}={}){
  }
  return {
   snapshot:()=>structuredClone(state),
+  checkpoint:cycle=>exclusive(()=>persist({...state,cycle:structuredClone(cycle)})),
   submit:i=>exclusive(async()=>{
    if(state.stopped)fail('MANUAL_STOP');
    if(!validIntent(i))fail('INVALID_INTENT');
