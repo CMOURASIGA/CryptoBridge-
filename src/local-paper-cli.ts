@@ -6,7 +6,8 @@ const dir=join(homedir(),'.cryptobridge-paper-v03');
 async function main(){
  const command=process.argv[2]??'run';
  if(command==='status'){console.log(display(await readJournal(dir)));return;}
- if(command!=='run')throw Error('Use run ou status.');
+ if(command==='stop'){console.log(display(await runLocalPaper({dir,intervalMs:30000,stopRequested:true})));return;}
+ if(command!=='run')throw Error('Use run, status ou stop.');
  const count=process.argv[3]===undefined?undefined:Number(process.argv[3]);
  if(count!==undefined&&(!Number.isSafeInteger(count)||count<1||count>100))throw Error('Quantidade de ciclos inválida.');
  const stop=new AbortController();
