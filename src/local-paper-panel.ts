@@ -27,7 +27,7 @@ export function createPanel(dir:string){
  return createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
   const host=req.headers.host??'';
-  if(!/^127\\.0\\.0\\.1(?::\\d+)?$/.test(host)){res.writeHead(403);res.end();return;}
+  if(req.socket.remoteAddress!=='127.0.0.1'||host!==('127.0.0.1:'+req.socket.localPort)){res.writeHead(403);res.end();return;}
   if(req.method!=='GET'){res.writeHead(405);res.end();return;}
   if(req.url==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(html);return;}
   if(req.url==='/status'){try{const data=await panelStatus(dir);res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(data));}catch{res.writeHead(503);res.end('Journal unavailable');}return;}
