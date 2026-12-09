@@ -6,6 +6,8 @@ on:
       - 'src/offline-execution.mjs'
       - 'scripts/offline-continuous.ts'
       - 'tests/offline-continuous.test.ts'
+      - 'tests/offline-execution.test.mjs'
+      - 'src/offline-ema-cycle.ts'
       - '.github/workflows/offline-continuous.yml'
 permissions:
   contents: read
@@ -20,8 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          package-manager-cache: false
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: node --import tsx --test tests/offline-continuous.test.ts
-      - run: node --test tests/offline-execution.test.mjs tests/offline-increment.test.mjs
+      - run: node --test --test-timeout=15000 tests/offline-execution.test.mjs tests/offline-increment.test.mjs
