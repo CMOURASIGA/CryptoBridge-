@@ -1,0 +1,27 @@
+name: Offline continuous
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/offline-execution.mjs'
+      - 'scripts/offline-continuous.ts'
+      - 'tests/offline-continuous.test.ts'
+      - '.github/workflows/offline-continuous.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: node --import tsx --test tests/offline-continuous.test.ts
+      - run: node --test tests/offline-execution.test.mjs tests/offline-increment.test.mjs
