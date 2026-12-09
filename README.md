@@ -62,9 +62,42 @@ Execução [48363465644](https://github.com/CMOURASIGA/CryptoBridge-/actions/run
 
 Premissas: taxa simulada de 1%, bid/ask público, deslizamento de 0,05%, limites do diário (R$ 100 por operação, R$ 200 por dia, incluindo taxas). EMA por observação, não candle diário. O log não contém patrimônio final nem rentabilidade; não inferir retorno ou superioridade de uma estratégia. O workflow temporário foi retirado da develop após a coleta; o commit histórico e a execução permanecem como evidência. Nenhuma nova sessão deve ser disparada automaticamente por esse workflow.
 
-### Decisão futura: consulta privada somente leitura
+## Processo contínuo offline no Windows (somente cotações fictícias)
 
-A demonstração local `npm run account:demo -- --demo` é exclusivamente fictícia. Antes de qualquer conexão privada, decidir se há necessidade de consultar saldo e histórico reais; confirmar na documentação oficial e na configuração efetiva da corretora que a chave pode ser limitada a leitura, sem permissões de ordens, cancelamento, transferências ou saques. Definir autorização explícita, armazenamento local seguro, revogação e testes de escopo mínimo sem expor segredos. Até essa decisão e confirmação, manter acesso privado desabilitado. Não solicitar nem compartilhar credenciais no chat; execução real permanece fora do escopo.
+Fluxo independente da simulação diária com ticker público descrita acima e da consulta privada somente leitura descrita abaixo. Não acessa a corretora, não usa credenciais e não envia ordens reais. Requer Node.js 22+ e as dependências já instaladas.
+
+Na pasta do projeto, atualize a develop:
+
+```powershell
+git checkout develop
+git pull --ff-only origin develop
+```
+
+Inicie o processo em primeiro plano (mantenha a janela aberta e o computador ativo):
+
+```powershell
+node --import tsx scripts/offline-continuous.ts start --fixtures-only
+```
+
+Em outro terminal, na mesma pasta, consulte o status ou solicite a pausa:
+
+```powershell
+node --import tsx scripts/offline-continuous.ts status --fixtures-only
+node --import tsx scripts/offline-continuous.ts stop --fixtures-only
+```
+
+O processo utiliza intervalos de 30 segundos e preserva o histórico EMA, os limites e a referência diária no diretório separado `%USERPROFILE%\.cryptobridge-offline-continuous\`, com `offline-intents.json` e `offline-fixture.json`. Não confundir com o diário `.cryptobridge-paper-v03` do simulador de cotações públicas. Não apague arquivos ou travas. Após encerramento abrupto, a recuperação da trava exige que o proprietário anterior esteja comprovadamente encerrado.
+
+- Pausa normal: status `process: "PAUSED"`, `stopped: false`, sem intenção não resolvida; retome com o mesmo comando start.
+- Bloqueio: `stopped: true` indica parada persistente (risco ou execução não confirmada); estados `PENDING`, `UNCERTAIN` ou `PARTIAL` exigem conciliação, não reenvio. Se retornar `EXISTING_SESSION_REQUIRES_REVIEW`, mantenha o diário intacto e não tente contornar a trava. `DEAD` ou `UNKNOWN` no status não equivalem a uma pausa normal.
+
+Referência da entrega validada: SHA `27507e357b4109991b650dcc8ab3dc313e448d5b`, [Windows: 13 testes](https://github.com/CMOURASIGA/CryptoBridge-/actions/runs/48410813328) e [CI geral: 65 testes e build](https://github.com/CMOURASIGA/CryptoBridge-/actions/runs/48410813439).
+
+## Consulta privada somente leitura (separada dos simuladores)
+
+O teste manual local de saldo e histórico está descrito em [MB-READ-ONLY.md](docs/MB-READ-ONLY.md), com instruções de permissões e revogação. Não integra os motores de simulação, não habilita negociação nem usa o diário destes. A demonstração `npm run account:demo -- --demo` permanece exclusivamente fictícia; não compartilhe credenciais no chat.
+
+**Modo real permanece bloqueado:** depende de confirmação do Mercado Bitcoin sobre permissões sem saque ou transferência e isolamento efetivo da conta, seguida de aprovação dos limites de risco e autorização expressa de Christian.
 
 ## Release policy
 
