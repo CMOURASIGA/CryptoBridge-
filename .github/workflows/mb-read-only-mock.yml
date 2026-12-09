@@ -1,0 +1,30 @@
+name: MB read-only mock
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/mb-read-only.mjs'
+      - 'tests/mb-read-only.test.mjs'
+      - '.github/workflows/mb-read-only-mock.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: node --test tests/mb-read-only.test.mjs
+      - name: Parse launcher without executing
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/mb-read-only.ps1'),[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { throw 'Launcher syntax invalid' }
