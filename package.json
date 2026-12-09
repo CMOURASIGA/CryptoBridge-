@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "paper:run": "tsx src/local-paper-cli.ts run",
-    "paper:status": "tsx src/local-paper-cli.ts status"
+    "paper:status": "tsx src/local-paper-cli.ts status",
+    "paper:panel": "tsx src/local-paper-panel-cli.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
