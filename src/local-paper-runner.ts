@@ -5,6 +5,7 @@ import {MercadoBitcoinAdapter} from './market/mercado-bitcoin.js';
 import {appendObservation,emptyPaper,paperSummary,type PaperState} from './live-paper.js';
 import type {Ticker} from './domain.js';
 import {ProviderError} from './domain.js';
+import {periodicComparison} from './periodic-comparison.js';
 import {SimulationGuard} from './simulation-guard.js';
 type GuardRecord={id:string;grossCents:string;feeCents:string;timestamp:number};
 type GuardState={orderLimit:string;dailyLimit:string;stopped:boolean;reason:string|null;confirmed:GuardRecord[]};
@@ -23,7 +24,7 @@ export async function readJournal(dir:string):Promise<Journal>{
 async function save(dir:string,j:Journal){const file=join(dir,'journal.json');await writeFile(file+'.tmp',JSON.stringify(j,null,2),{mode:0o600});await rename(file+'.tmp',file);}
 export function display(j:Journal){
  const s=paperSummary(j.paper);
- return JSON.stringify({runnerMode:'SIMULATED_ONLY',cycles:j.cycles,lastExecution:j.lastExecution,status:j.status,reason:j.reason,lastValidQuote:j.paper.observations.at(-1)?.quote??null,valuation:'last accepted observation, not necessarily current',guard:j.guard??migrate(j.paper),...s},(_,v)=>typeof v==='bigint'?v.toString():v,2);
+ return JSON.stringify({runnerMode:'SIMULATED_ONLY',cycles:j.cycles,lastExecution:j.lastExecution,status:j.status,reason:j.reason,lastValidQuote:j.paper.observations.at(-1)?.quote??null,valuation:'last accepted observation, not necessarily current',guard:j.guard??migrate(j.paper),comparison:periodicComparison(j.paper,j.guard??migrate(j.paper)),...s},(_,v)=>typeof v==='bigint'?v.toString():v,2);
 }
 export async function runLocalPaper(options:{dir:string;intervalMs:number;maxCycles?:number;getQuote?:()=>Promise<Ticker>;now?:()=>number;signal?:AbortSignal;onCycle?:(j:Journal)=>void;limits?:{orderCents:bigint;dailyCents:bigint};stopRequested?:boolean}){
  const {dir,intervalMs,signal}=options;
