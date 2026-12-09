@@ -17,6 +17,7 @@ export async function offlineEmaCycle({dir,limits,ticks,enabled=false,scenario='
  let history:number[]=[];let last=-1,reason='END_OF_FIXTURES',accepted=0,discarded=0;
  let cash=cap,units=0n,day='',baseline=cap;
  const operations: {side:string;grossCents:string;feeCents:string}[]=[];
+ let cycleFailed=false;
  function reconstruct(){
   cash=cap;units=0n;operations.length=0;
   for(const o of engine.snapshot().orders as Order[]){
@@ -77,5 +78,9 @@ export async function offlineEmaCycle({dir,limits,ticks,enabled=false,scenario='
    reconstruct();
   }
   return {mode:'OFFLINE_ONLY',accepted,discarded,reason,operations,cashCents:String(cash),units:String(units),submissions:adapter.submitCount,stopped:engine.snapshot().stopped,observations:history.length,dailyBaselineCents:String(baseline),lastSourceTimestamp:last};
- }finally{await engine.close();}
+ }catch(error){cycleFailed=true;throw error;}
+ finally{
+  try{await engine.close();}
+  catch(error){if(!cycleFailed)throw error;console.error('OFFLINE_ENGINE_CLOSE_FAILED');}
+ }
 }
