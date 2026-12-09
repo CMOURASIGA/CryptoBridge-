@@ -133,6 +133,6 @@ export async function openOfflineEngine({dir,enabled=false,adapter}){
    return apply(o,r);
   }),
   stop:()=>exclusive(()=>persist({...state,stopped:true})),
-  close:async()=>{if(busy)fail('ENGINE_BUSY');if(closed)return;closed=true;await lock.close();await unlink(lockPath);}
+  close:async()=>{if(busy)fail('ENGINE_BUSY');if(closed)return;closed=true;await release();}
  };
 }
