@@ -14,7 +14,9 @@
     "start": "next start",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "paper:run": "tsx src/local-paper-cli.ts run",
+    "paper:status": "tsx src/local-paper-cli.ts status"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
