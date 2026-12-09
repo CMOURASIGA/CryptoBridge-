@@ -10,9 +10,27 @@ const args=(cmd:string)=>['--import','tsx','scripts/offline-continuous.ts',cmd,'
 const envFor=(dir:string)=>({...process.env,CB_OFFLINE_DIR:dir,CB_OFFLINE_TEST_INTERVAL_MS:'25'});
 const read=async(dir:string)=>JSON.parse(await readFile(join(dir,'offline-intents.json'),'utf8'));
 async function until(fn:()=>Promise<boolean>){for(let i=0;i<400;i++){try{if(await fn())return;}catch{}await sleep(25);}throw Error('CHECKPOINT_TIMEOUT');}
-function launch(dir:string){return spawn(process.execPath,args('start'),{env:envFor(dir),stdio:'ignore'});}
-function exit(child:ChildProcess){return new Promise<number|null>(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve(child.exitCode);else child.once('exit',resolve);});}
-function ctl(dir:string,cmd:string){return execFileSync(process.execPath,args(cmd),{env:envFor(dir),encoding:'utf8'});}
+const diagnostics=new WeakMap<ChildProcess,{stdout:string;stderr:string;result:Promise<{code:number|null;signal:string|null}>}>();
+function launch(dir:string){
+ const child=spawn(process.execPath,args('start'),{env:envFor(dir),stdio:['ignore','pipe','pipe']});
+ const d={stdout:'',stderr:'',result:new Promise<{code:number|null;signal:string|null}>((resolve,reject)=>{
+  child.once('error',reject);child.once('close',(code,signal)=>resolve({code,signal}));
+ })};
+ child.stdout.on('data',x=>{d.stdout+=String(x);});child.stderr.on('data',x=>{d.stderr+=String(x);});
+ diagnostics.set(child,d);return child;
+}
+async function exit(child:ChildProcess,label:string){
+ const d=diagnostics.get(child)!;
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ try{
+  const result=await Promise.race([d.result,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' EXIT_TIMEOUT '+JSON.stringify({pid:child.pid,stdout:d.stdout,stderr:d.stderr}))),10000);})]);
+  console.log('CHILD_EXIT',JSON.stringify({label,pid:child.pid,...result,stdout:d.stdout,stderr:d.stderr}));return result;
+ }finally{if(timer)clearTimeout(timer);}
+}
+function ctl(dir:string,cmd:string){
+ try{return execFileSync(process.execPath,args(cmd),{env:envFor(dir),encoding:'utf8',timeout:10000,killSignal:'SIGKILL',stdio:['ignore','pipe','pipe']});}
+ catch(e){const x=e as {status?:number;signal?:string;code?:string;stdout?:string;stderr?:string};console.log('CONTROL_EXIT',JSON.stringify({cmd,status:x.status,signal:x.signal,code:x.code,stdout:x.stdout,stderr:x.stderr}));if(x.code==='ETIMEDOUT')throw Error('CONTROL_TIMEOUT '+cmd);throw e;}
+}
 test('two processes: reject concurrent start, kill owner, recover checkpoint and pause',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-continuous-'));let a:ChildProcess|undefined,b:ChildProcess|undefined;
  try{
@@ -20,7 +38,7 @@ test('two processes: reject concurrent start, kill owner, recover checkpoint and
   await until(async()=> (await read(dir)).orders.some((o:{state:string})=>o.state==='FILLED'));
   const before=await read(dir);
   assert.throws(()=>ctl(dir,'start'),/RUNNER_GATE_BUSY|RUNNER_OWNER_ACTIVE/);
-  const dead=exit(a);a.kill('SIGKILL');await dead;
+  const dead=exit(a,'forced exit A');assert.equal(a.kill('SIGKILL'),true);const killed=await dead;assert.notEqual(killed.code,0);
   const saved=await read(dir);
   assert.ok(saved.cycle.history.length>=before.cycle.history.length);
   b=launch(dir);
@@ -31,11 +49,13 @@ test('two processes: reject concurrent start, kill owner, recover checkpoint and
   assert.deepEqual(resumed.cycle.limits,fixtureLimits);
   assert.deepEqual(resumed.orders.slice(0,saved.orders.length),saved.orders);
   assert.equal(new Set(resumed.orders.map((o:{intent:{id:string}})=>o.intent.id)).size,resumed.orders.length);
-  const status=JSON.parse(ctl(dir,'status'));assert.equal(status.process,'ACTIVE');
-  assert.match(ctl(dir,'stop'),/OFFLINE_PAUSE_REQUESTED/);assert.equal(await exit(b),0);
+  const status=JSON.parse(ctl(dir,'status'));assert.equal(status.process,'ACTIVE');assert.equal(status.ownerPid,b.pid);
+  assert.match(ctl(dir,'stop'),new RegExp('OFFLINE_PAUSE_REQUESTED '+b.pid+'\\b'));
+  const ended=await exit(b,'pause B');assert.equal(ended.code,0);
+  const logs=diagnostics.get(b)!;assert.match(logs.stdout,new RegExp('OFFLINE_PAUSE_RECEIVED '+b.pid+'\\b'));assert.match(logs.stdout,new RegExp('OFFLINE_OWNER_RELEASED '+b.pid+'\\b'));
   assert.equal(JSON.parse(ctl(dir,'status')).process,'PAUSED');
   console.log('CONTINUOUS_RESTART_PASS',JSON.stringify({before:saved.cycle.history.length,after:resumed.cycle.history.length,baseline:resumed.cycle.baseline}));
- }finally{for(const c of [a,b])if(c&&c.exitCode===null&&c.signalCode===null){const done=exit(c);c.kill('SIGKILL');await done;}await rm(dir,{recursive:true,force:true});}
+ }catch(e){for(const c of [a,b])if(c){const d=diagnostics.get(c);console.log('CHILD_DIAGNOSTIC',JSON.stringify({pid:c.pid,exitCode:c.exitCode,signal:c.signalCode,stdout:d?.stdout,stderr:d?.stderr}));}throw e;}finally{for(const c of [a,b])if(c&&c.exitCode===null&&c.signalCode===null){const done=exit(c,'cleanup');c.kill('SIGKILL');await done;}await rm(dir,{recursive:true,force:true});}
 });
 test('uncertain persisted order without fixture confirmation never resubmitted by new process',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-continuous-uncertain-'));
