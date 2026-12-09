@@ -20,6 +20,7 @@ export function replay(points:readonly Point[],rule:Rule,initial=100000n,fee=100
  if(points.length<36||initial<=0n||fee<0n||fee>10000n||halfSpread<0n||slippage<0n||friction>=BPS)throw Error('Invalid replay configuration');
  for(let i=0;i<points.length;i++){const p=points[i]!;if(!Number.isSafeInteger(p.timestamp)||p.timestamp<0||p.priceCents<=0n||p.priceCents>BigInt(Number.MAX_SAFE_INTEGER)||(i>0&&p.timestamp<=points[i-1]!.timestamp))throw Error('Invalid historical chronology or price');}
  const wallet=new VirtualPortfolio(initial,fee);
+ const equityCurve:{timestamp:number;equityCents:bigint}[]=[];
  const history:number[]=[];let units=0n;let pending=false;
  const fills:{signalTime:number;fillTime:number;side:'BUY'|'SELL';referenceCents:bigint;fillCents:bigint}[]=[];
  for(let i=0;i<points.length;i++){
@@ -37,8 +38,9 @@ export function replay(points:readonly Point[],rule:Rule,initial=100000n,fee=100
     wallet.record('SELL',units,price,p.timestamp);units=0n;fills.push({signalTime:points[i-1]!.timestamp,fillTime:p.timestamp,side:'SELL',referenceCents:p.priceCents,fillCents:price});
    }
   }
+  equityCurve.push({timestamp:p.timestamp,equityCents:wallet.snapshot(p.priceCents,p.timestamp).equityCents});
   history.push(Number(p.priceCents));pending=signal(rule,history,units>0n);
  }
  const last=points.at(-1)!;
- return {rule,replayMode:'HISTORICAL_SIMULATION_ONLY',initial,fee,halfSpread,slippage,fills,...wallet.snapshot(last.priceCents,last.timestamp)};
+ return {rule,replayMode:'HISTORICAL_SIMULATION_ONLY',initial,fee,halfSpread,slippage,fills,equityCurve,...wallet.snapshot(last.priceCents,last.timestamp)};
 }
