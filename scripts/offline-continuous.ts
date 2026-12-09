@@ -1,5 +1,6 @@
-import {readFile,mkdir,writeFile,unlink} from 'node:fs/promises';
+import {readFile,mkdir,writeFile,unlink,rename} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {homedir} from 'node:os';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {acquireRunnerLock,ownerState} from '../src/local-runner-lock.js';
@@ -16,14 +17,20 @@ async function main(){
  if(command==='status'){
   const raw=await readOptional(lock),data=await readOptional(journal);
   const j=data===null?null:JSON.parse(data);
-  console.log(JSON.stringify({mode:'OFFLINE_ONLY',process:raw===null?'PAUSED':ownerState(raw),observations:j?.cycle?.history?.length??0,baseline:j?.cycle?.baseline??null,limits:j?.cycle?.limits??null,stopped:j?.stopped??false,orders:j?.orders?.map((o:{intent:{id:string;side:string};state:string;filled:number})=>({id:o.intent.id,side:o.intent.side,state:o.state,filled:o.filled}))??[]}));
+  console.log(JSON.stringify({mode:'OFFLINE_ONLY',process:raw===null?'PAUSED':ownerState(raw),ownerPid:raw===null?null:Number(raw),observations:j?.cycle?.history?.length??0,baseline:j?.cycle?.baseline??null,limits:j?.cycle?.limits??null,stopped:j?.stopped??false,orders:j?.orders?.map((o:{intent:{id:string;side:string};state:string;filled:number})=>({id:o.intent.id,side:o.intent.side,state:o.state,filled:o.filled}))??[]}));
   return;
  }
  if(command==='stop'){
   const raw=await readOptional(lock);
   if(raw===null||ownerState(raw)==='DEAD'){console.log('OFFLINE_ALREADY_PAUSED');return;}
   if(ownerState(raw)!=='ACTIVE')throw Error('OFFLINE_OWNER_UNKNOWN');
-  await writeFile(pause,raw,{mode:0o600});console.log('OFFLINE_PAUSE_REQUESTED');return;
+  const tmp=pause+'.'+randomUUID();
+  try{
+   await writeFile(tmp,raw,{mode:0o600,flag:'wx'});
+   if(await readOptional(lock)!==raw)throw Error('OFFLINE_OWNER_CHANGED');
+   await rename(tmp,pause);
+  }finally{await unlink(tmp).catch(e=>{if(e.code!=='ENOENT')throw e;});}
+  console.log('OFFLINE_PAUSE_REQUESTED '+raw);return;
  }
  await mkdir(dir,{recursive:true,mode:0o700});
  const release=await acquireRunnerLock(dir);
@@ -41,19 +48,27 @@ async function main(){
   // Fixed, deterministic fixture timeline; repeat price pattern on subsequent
   // blocks but keep timestamps increasing across restarts.
   const start=ticks[0]!.now;
+  async function pauseRequested(){
+   if(await readOptional(pause)!==String(process.pid))return false;
+   console.log('OFFLINE_PAUSE_RECEIVED '+process.pid);return true;
+  }
   async function* stream(){
    while(!controller.signal.aborted){
-    if(await readOptional(pause)===String(process.pid))break;
+    if(await pauseRequested())break;
     const now=start+cursor*30000,stamp=new Date(now).toISOString();
     const q=ticks[cursor%ticks.length]!.quote;
     yield {now,quote:{...q,sourceTimestamp:stamp,fetchedAt:stamp}};
     cursor++;
-    try{await sleep(interval,undefined,{signal:controller.signal});}catch(e){if(!controller.signal.aborted)throw e;}
+    const deadline=Date.now()+interval;
+    while(!controller.signal.aborted&&Date.now()<deadline){
+     if(await pauseRequested())return;
+     try{await sleep(Math.min(250,Math.max(1,deadline-Date.now())),undefined,{signal:controller.signal});}catch(e){if(!controller.signal.aborted)throw e;}
+    }
    }
   }
-  console.log('OFFLINE_CONTINUOUS_STARTED');
+  console.log('OFFLINE_CONTINUOUS_STARTED '+process.pid);
   const result=await offlineEmaCycle({dir,limits:fixtureLimits,ticks:stream(),enabled:true});
   console.log(JSON.stringify({mode:result.mode,reason:result.reason,observations:result.observations,stopped:result.stopped,submissions:result.submissions}));
- }finally{process.removeListener('SIGINT',abort);process.removeListener('SIGTERM',abort);await release();}
+ }finally{process.removeListener('SIGINT',abort);process.removeListener('SIGTERM',abort);await release();console.log('OFFLINE_OWNER_RELEASED '+process.pid);}
 }
 main().catch(e=>{console.error(e instanceof Error?e.message:'OFFLINE_PROCESS_FAILED');process.exitCode=1;});
