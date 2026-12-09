@@ -4,8 +4,6 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/paper-panel-proof.yml'
-      - 'src/local-paper-panel*.ts'
-      - 'tests/local-paper-panel.test.ts'
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,41 +11,63 @@ jobs:
   windows-panel:
     if: github.ref == 'refs/heads/develop'
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - name: Panel regression
-        run: npx tsx --test tests/local-paper-panel.test.ts
-      - name: Launch panel and inspect isolated journal
+      - name: Actual launchers and independent cycles
         shell: pwsh
         run: |
-          $dir = Join-Path $HOME '.cryptobridge-paper-v03'
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'cb-panel-proof'
+          $dir = Join-Path $env:USERPROFILE '.cryptobridge-paper-v03'
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           $stamp = [DateTimeOffset]::UtcNow.ToString('o')
           $journal = @{version=1;cycles=7;lastExecution=$stamp;status='PAUSED';reason='PANEL_TEST_FIXTURE';paper=@{version=1;observations=@()}}
           $journal | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $dir 'journal.json') -Encoding utf8NoBOM
-          $before = (Get-FileHash (Join-Path $dir 'journal.json')).Hash
-          $p = Start-Process cmd.exe -ArgumentList '/c','npm run paper:panel' -PassThru -RedirectStandardOutput panel.log -RedirectStandardError panel-error.log
+          $p = Start-Process cmd.exe -ArgumentList '/c','Abrir-Painel.cmd','--headless' -PassThru -RedirectStandardOutput panel.log -RedirectStandardError panel-error.log
+          $sim = $null
           try {
             $ok = $false
-            for ($i=0; $i -lt 20; $i++) {
+            for ($i=0; $i -lt 25; $i++) {
               try { $page = Invoke-WebRequest 'http://127.0.0.1:4783/' -TimeoutSec 2; $ok = $true; break } catch { Start-Sleep -Seconds 1 }
             }
             if (-not $ok -or $page.Content -notmatch 'Painel local') { throw 'Panel did not open' }
             $s = Invoke-RestMethod 'http://127.0.0.1:4783/status'
             if ($s.cycles -ne 7 -or $s.processState -ne 'PAUSED' -or $s.cashCents -ne '100000') { throw 'Journal mismatch' }
-            Set-Content (Join-Path $dir 'runner.lock') -Value $PID -NoNewline
-            $s = Invoke-RestMethod 'http://127.0.0.1:4783/status'
-            if ($s.processState -ne 'ACTIVE_RECENT_CYCLE') { throw 'Process status mismatch' }
-            if ((Get-FileHash (Join-Path $dir 'journal.json')).Hash -ne $before) { throw 'Journal changed' }
-            Write-Output 'WINDOWS_PANEL_COMMAND_PASS (isolated journal fixture; no market calls)'
-            $s | ConvertTo-Json -Depth 8
-          } finally {
+            $sim = Start-Process cmd.exe -ArgumentList '/c','Iniciar-Simulador.cmd','2' -PassThru -RedirectStandardOutput sim.log -RedirectStandardError sim-error.log
+            $active = $false
+            for ($i=0;$i -lt 20;$i++) {
+              $s = Invoke-RestMethod 'http://127.0.0.1:4783/status'
+              if ($s.cycles -ge 8 -and $s.processState -eq 'ACTIVE_RECENT_CYCLE') { $active = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $active) { throw 'Simulator not visible as active' }
+            # No browser is opened. Stop the panel itself before cycle two.
             taskkill /PID $p.Id /T /F
-            Get-Content panel.log,panel-error.log
-            Remove-Item $dir -Recurse -Force
+            if (-not $sim.WaitForExit(90000)) { throw 'Simulator did not finish two cycles' }
+            if ($sim.ExitCode -ne 0) { throw 'Simulator launcher failed' }
+            $after = Get-Content (Join-Path $dir 'journal.json') -Raw | ConvertFrom-Json
+            if ($after.cycles -ne 9) { throw 'Independent cycle count mismatch' }
+            if (Test-Path (Join-Path $dir 'runner.lock')) { throw 'Lock not released' }
+            Write-Output 'WINDOWS_LAUNCHERS_HEADLESS_PASS'
+            $after | ConvertTo-Json -Depth 12
+          } finally {
+            if ($sim -and -not $sim.HasExited) { taskkill /PID $sim.Id /T /F }
+            if (-not $p.HasExited) { taskkill /PID $p.Id /T /F }
+            Get-Content panel.log,panel-error.log,sim.log,sim-error.log -ErrorAction SilentlyContinue
           }
+  public-comparison:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Public BTC BRL comparison
+        run: npm run paper:compare
