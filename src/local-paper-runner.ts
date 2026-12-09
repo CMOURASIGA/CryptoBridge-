@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,rename,open,unlink} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {MercadoBitcoinAdapter} from './market/mercado-bitcoin.js';
@@ -6,6 +6,7 @@ import {appendObservation,emptyPaper,paperSummary,type PaperState} from './live-
 import type {Ticker} from './domain.js';
 import {ProviderError} from './domain.js';
 import {periodicComparison} from './periodic-comparison.js';
+import {acquireRunnerLock} from './local-runner-lock.js';
 import {SimulationGuard} from './simulation-guard.js';
 type GuardRecord={id:string;grossCents:string;feeCents:string;timestamp:number};
 type GuardState={orderLimit:string;dailyLimit:string;stopped:boolean;reason:string|null;confirmed:GuardRecord[]};
@@ -30,10 +31,8 @@ export async function runLocalPaper(options:{dir:string;intervalMs:number;maxCyc
  const {dir,intervalMs,signal}=options;
  if(!Number.isSafeInteger(intervalMs)||intervalMs<1)throw Error('Invalid interval');
  await mkdir(dir,{recursive:true,mode:0o700});
- const lockPath=join(dir,'runner.lock');
- const lock=await open(lockPath,'wx',0o600);
+ const release=await acquireRunnerLock(dir);
  try{
-  await lock.writeFile(String(process.pid));
   let j=await readJournal(dir);
   let g=j.guard??migrate(j.paper);
   if(options.limits){if(j.cycles!==0)throw Error('LIMITS_ALREADY_PERSISTED');g={...g,orderLimit:String(options.limits.orderCents),dailyLimit:String(options.limits.dailyCents)};}
@@ -64,5 +63,5 @@ export async function runLocalPaper(options:{dir:string;intervalMs:number;maxCyc
    try{await sleep(intervalMs,undefined,{signal});}catch(e){if(!signal?.aborted)throw e;}
   }
   return j;
- }finally{await lock.close();await unlink(lockPath);}
+ }finally{await release();}
 }
