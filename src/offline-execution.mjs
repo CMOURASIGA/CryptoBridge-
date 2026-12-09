@@ -1,6 +1,7 @@
-import {open,readFile,rename,unlink,mkdir} from 'node:fs/promises';
+import {open,readFile,rename,unlink,mkdir,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:net';
+import {randomUUID,createHash} from 'node:crypto';
 const fail=code=>{throw Error(code);};
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id);
 const positive=n=>Number.isSafeInteger(n)&&n>0;
@@ -53,22 +54,44 @@ export class FictionalAdapter{
  async lookup(id){return structuredClone(this.#orders.get(id)??null);}
 }
 // No default activation; caller must explicitly choose offline fixtures.
-// A stale writer lock is intentionally not reclaimed in this increment.
+// Kernel gate serializes recovery; PID reuse or inaccessible owner fails closed.
+export function offlineOwner(raw){
+ if(!/^[1-9][0-9]*$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)>2147483647)return 'UNKNOWN';
+ try{process.kill(Number(raw),0);return 'ACTIVE';}
+ catch(e){return e.code==='ESRCH'?'DEAD':'UNKNOWN';}
+}
+async function acquireOfflineWriter(dir){
+ const canonical=await realpath(dir);
+ const port=20000+createHash('sha256').update('offline:'+ (process.platform==='win32'?canonical.toLowerCase():canonical)).digest().readUInt16BE(0)%29000;
+ const gate=createServer(socket=>socket.destroy());
+ await new Promise((resolve,reject)=>{gate.once('error',reject);gate.listen({host:'127.0.0.1',port,exclusive:true},resolve);}).catch(e=>{throw Object.assign(Error('OFFLINE_WRITER_BUSY'),{code:'EEXIST'});});
+ const release=()=>new Promise((resolve,reject)=>gate.close(e=>e?reject(e):resolve()));
+ const path=join(dir,'offline-writer.lock');
+ try{
+  let raw;try{raw=await readFile(path,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
+  if(raw!==undefined){
+   if(offlineOwner(raw)!=='DEAD'||await readFile(path,'utf8')!==raw)fail('OFFLINE_LOCK_OWNER_NOT_PROVEN_DEAD');
+   await unlink(path);
+  }
+  const f=await open(path,'wx',0o600);
+  try{await f.writeFile(String(process.pid));await f.sync();}catch(e){await f.close();throw e;}
+  return async()=>{try{await f.close();if(await readFile(path,'utf8')===String(process.pid))await unlink(path);}finally{await release();}};
+ }catch(e){await release();throw e;}
+}
 /**
  * @param {{dir:string, enabled?:boolean, adapter:FictionalAdapter}} options
  */
 export async function openOfflineEngine({dir,enabled=false,adapter}){
  if(enabled!==true||!dir||Object.getPrototypeOf(adapter??{})!==FictionalAdapter.prototype)fail('OFFLINE_DISABLED');
  await mkdir(dir,{recursive:true,mode:0o700});
- const lockPath=join(dir,'offline-writer.lock');
- const lock=await open(lockPath,'wx',0o600);
+ const release=await acquireOfflineWriter(dir);
  const path=join(dir,'offline-intents.json');
  let state,closed=false,busy=false,failed=false;
  try{
   try{state=validate(JSON.parse(await readFile(path,'utf8')));}
   catch(e){if(e.code!=='ENOENT')throw e;state={version:1,stopped:false,orders:[]};}
   await adapter.attach(dir);
- }catch(e){await lock.close();await unlink(lockPath);throw e;}
+ }catch(e){await release();throw e;}
  async function persist(next){
   validate(next);
   const tmp=join(dir,'offline-'+randomUUID()+'.tmp');
