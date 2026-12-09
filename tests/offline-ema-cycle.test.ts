@@ -35,3 +35,26 @@ test('exposure cap limits size even with larger order cap',withDir(async dir=>{
  const r=await offlineEmaCycle({dir,enabled:true,limits:{...fixtureLimits,exposureCents:5000},ticks:fixtureTicks()});
  assert.ok(r.operations.length>=1);assert.ok(Number(r.operations[0]!.grossCents)<=5000);
 }));
+
+test('resume across independent engine instances without resetting EMA or daily baseline',withDir(async dir=>{
+ const ticks=[...fixtureTicks()];
+ const first=await offlineEmaCycle({dir,enabled:true,limits:fixtureLimits,ticks:ticks.slice(0,35)});
+ assert.equal(first.observations,35);assert.equal(first.submissions,1);assert.equal(first.operations[0]?.side,'BUY');
+ const second=await offlineEmaCycle({dir,enabled:true,limits:fixtureLimits,ticks:ticks.slice(34)});
+ assert.equal(second.observations,75);assert.equal(second.discarded,1);assert.equal(second.submissions,1);
+ assert.deepEqual(second.operations.map(o=>o.side),['BUY','SELL']);assert.equal(second.units,'0');
+ assert.equal(second.dailyBaselineCents,first.dailyBaselineCents);
+}));
+test('daily loss threshold survives restart with open position',withDir(async dir=>{
+ const limits={...fixtureLimits,lossCents:1};
+ const ticks=[...fixtureTicks()];
+ const first=await offlineEmaCycle({dir,enabled:true,limits,ticks:ticks.slice(0,35)});
+ assert.equal(first.submissions,1);
+ const second=await offlineEmaCycle({dir,enabled:true,limits,ticks:ticks.slice(35)});
+ assert.equal(second.reason,'DAILY_LOSS_LIMIT');assert.equal(second.submissions,0);assert.equal(second.stopped,true);
+ assert.equal(second.dailyBaselineCents,first.dailyBaselineCents);
+}));
+test('changed limits on existing session fail closed',withDir(async dir=>{
+ await offlineEmaCycle({dir,enabled:true,limits:fixtureLimits,ticks:[...fixtureTicks()].slice(0,34)});
+ await assert.rejects(offlineEmaCycle({dir,enabled:true,limits:{...fixtureLimits,lossCents:9999},ticks:fixtureTicks()}),/INVALID_CYCLE_CHECKPOINT/);
+}));
