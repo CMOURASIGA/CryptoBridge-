@@ -1,0 +1,26 @@
+name: Offline EMA cycle
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/offline-ema-cycle.ts'
+      - 'scripts/offline-ema-demo.ts'
+      - 'tests/offline-ema-cycle.test.ts'
+      - '.github/workflows/offline-ema-cycle.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --no-audit --no-fund
+      - run: node --import tsx --test tests/offline-ema-cycle.test.ts
+      - run: node --import tsx scripts/offline-ema-demo.ts --demo-only
