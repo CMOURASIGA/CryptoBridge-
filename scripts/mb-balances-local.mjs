@@ -24,7 +24,7 @@ export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('
   const end=(code,body='')=>{res.writeHead(code,{'Content-Type':'text/html; charset=utf-8'});res.end(body);};
   const origin='http://'+host+':'+req.socket.localPort;
   if(req.socket.remoteAddress!==host||req.headers.host!==host+':'+req.socket.localPort)return end(403);
-  if(req.method==='GET'&&req.url==='/account-real')return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conta real | CryptoBridge</title><h1>Conta Mercado Bitcoin — somente leitura</h1><p>Digite o código de sessão mostrado no terminal local (não é a chave da corretora).</p><form action="/account-real" method="post" autocomplete="off"><input type="password" name="code" autocomplete="off" required maxlength="64"><button>Exibir consulta</button></form>');
+  if(req.method==='GET'&&req.url==='/account-real'){res.setHeader('Referrer-Policy','same-origin');return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conta real | CryptoBridge</title><h1>Conta Mercado Bitcoin — somente leitura</h1><p>Digite o código de sessão mostrado no terminal local (não é a chave da corretora).</p><form action="/account-real" method="post" autocomplete="off"><input type="password" name="code" autocomplete="off" required maxlength="64"><button>Exibir consulta</button></form>');}
   if(req.method!=='POST'||req.url!=='/account-real')return end(405);
   if(req.headers.origin!==origin||req.headers['content-type']!=='application/x-www-form-urlencoded')return end(403);
   let body='',tooLarge=false;
@@ -33,7 +33,7 @@ export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('
    if(tooLarge)return end(413);
    const form=new URLSearchParams(body);body='';
    const value=form.get('code')??'';
-   if(form.size!==1||value.length!==secret.length||!timingSafeEqual(Buffer.from(value,'utf8'),Buffer.from(secret,'utf8')))return end(403);
+   if(form.size!==1||!/^[a-f0-9]{64}$/.test(value)||value.length!==secret.length||!timingSafeEqual(Buffer.from(value,'utf8'),Buffer.from(secret,'utf8')))return end(403);
    if(!current||Date.now()>=deadline){clear();return end(410,'Consulta expirada ou já exibida. Execute novamente no terminal.');}
    const html=renderRealBalances(current);clear();
    return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conta real | CryptoBridge</title><style>body{font:16px system-ui;max-width:900px;margin:32px auto;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}</style>'+html+'<p>Feche esta página após comparar. Para nova consulta, execute novamente o procedimento local.</p>');
