@@ -23,11 +23,11 @@ export function fixtureVault(action,values=[]){
  if(action==='save'&&(!/^DEMO-ID-[0-9]{1,8}$/.test(values[0]??'')||!/^DEMO-SECRET-[0-9]{1,8}$/.test(values[1]??'')))return Promise.reject(Error('FIXTURE_ONLY'));
  return new Promise((resolve,reject)=>{
   const p=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',fileURLToPath(new URL('./offline-config-vault.ps1',import.meta.url)),'-Action',action],{windowsHide:true,stdio:['pipe','pipe','pipe']});
-  let out='',failed=false;const timer=setTimeout(()=>{failed=true;p.kill();},15000);
+  let out='',err='',failed=false;const timer=setTimeout(()=>{failed=true;p.kill();},15000);
   p.stdout.on('data',x=>{out+=String(x);if(out.length>100){failed=true;p.kill();}});
-  p.stderr.resume();p.stdin.on('error',()=>{failed=true;});
+  p.stderr.on('data',x=>{if(err.length<128)err+=String(x).slice(0,128-err.length);});p.stdin.on('error',()=>{failed=true;});
   p.on('error',()=>{clearTimeout(timer);reject(Error('CONFIG_OPERATION_FAILED'));});
-  p.on('close',code=>{clearTimeout(timer);const state=out.trim();if(failed||code!==0||!['CONFIGURED','NOT_CONFIGURED'].includes(state))reject(Error('CONFIG_OPERATION_FAILED'));else resolve(state);});
+  p.on('close',code=>{clearTimeout(timer);const state=out.trim();if(failed||code!==0||!['CONFIGURED','NOT_CONFIGURED'].includes(state)){const stage=/^CONFIG_OPERATION_FAILED_(INIT|INPUT|PROTECT|WRITE|VERIFY|REPLACE|MOVE|STATUS)$/.test(err.trim())?err.trim():'CONFIG_OPERATION_FAILED';reject(Error(stage));}else resolve(state);});
   p.stdin.end(action==='save'?values.join('\n')+'\n':'');
  });
 }
@@ -50,7 +50,7 @@ export function createProtectedConfigServer(){
    if(!v||Object.keys(v).sort().join(',')!=='action,confirmed,fixture'||v.confirmed!==true||![1,2].includes(v.fixture)||!['status','save','remove'].includes(v.action))return end(400);
    const state=await fixtureVault(v.action,['DEMO-ID-'+v.fixture,'DEMO-SECRET-'+v.fixture]);
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({configured:state==='CONFIGURED'}));
-  }catch{return end(500);}finally{busy=false;}
+  }catch(e){const code=/^CONFIG_OPERATION_FAILED(?:_(INIT|INPUT|PROTECT|WRITE|VERIFY|REPLACE|MOVE|STATUS))?$/.test(e?.message??'')?e.message:'CONFIG_OPERATION_FAILED';res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:code}));}finally{busy=false;}
  });
 }
 if(process.argv[2]==='--protected-fixtures-only'&&process.argv.length===3){
