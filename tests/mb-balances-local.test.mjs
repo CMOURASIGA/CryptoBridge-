@@ -43,13 +43,27 @@ test('loopback snapshot requires local session code, consumes once, no cache', {
  const origin='http://127.0.0.1:'+server.address().port;
  const post=(code,requestOrigin=origin)=>fetch(origin+'/account-real',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code}).toString()});
  try{
-  const page=await fetch(origin+'/account-real');assert.equal(page.status,200);assert.ok(!(await page.text()).includes('120.00'));
+  const page=await fetch(origin+'/account-real');assert.equal(page.status,200);assert.equal(page.headers.get('referrer-policy'),'same-origin');assert.ok(!(await page.text()).includes('120.00'));
   assert.equal(await new Promise((resolve,reject)=>{const q=get(origin+'/account-real',{headers:{Host:'example.invalid'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode));});q.on('error',reject);}),403);
   assert.equal((await post(secret,'http://example.invalid')).status,403);
+  assert.equal((await post(secret,'null')).status,403);
+  assert.equal((await fetch(origin+'/account-real',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code:secret}).toString()})).status,403);
+  assert.equal((await post('é'.repeat(64))).status,403);
   assert.equal((await post('0'.repeat(64))).status,403);
-  const result=await post(secret);assert.equal(result.status,200);assert.match(result.headers.get('cache-control'),/no-store/);
+  const result=await post(secret);assert.equal(result.status,200);assert.match(result.headers.get('cache-control'),/no-store/);assert.equal(result.headers.get('referrer-policy'),'no-referrer');
   const html=await result.text();assert.match(html,/120\.00/);assert.match(html,/somente leitura/);assert.ok(!html.includes('fake-token'));assert.ok(!html.includes('fake-secret'));
   assert.equal((await post(secret)).status,410);
   assert.equal(m.calls.length,3);
+ }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
+test('expired snapshot cannot be consumed even with valid code and origin', {timeout:10000},async()=>{
+ const {server,secret}=createBalanceSession({status:'ready',balances:[],updatedAt:new Date().toISOString()},{ttlMs:10});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ try{
+  await new Promise(resolve=>setTimeout(resolve,50));
+  const result=await fetch(origin+'/account-real',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code:secret}).toString()});
+  assert.equal(result.status,410);assert.ok(!(await result.text()).includes('<table>'));
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
