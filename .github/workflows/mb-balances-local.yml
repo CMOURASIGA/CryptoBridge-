@@ -1,0 +1,32 @@
+name: MB local balances only
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/mb-read-only.mjs'
+      - 'scripts/mb-balances-local.mjs'
+      - 'scripts/mb-balances-local.ps1'
+      - 'tests/mb-balances-local.test.mjs'
+      - '.github/workflows/mb-balances-local.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate Windows PowerShell syntax
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/mb-balances-local.ps1'),[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'LOCAL_BALANCES_PARSER_FAILED' }
+          Write-Host 'LOCAL_BALANCES_PARSER_PASS'
+      - run: node --test tests/mb-balances-local.test.mjs tests/mb-read-only.test.mjs
