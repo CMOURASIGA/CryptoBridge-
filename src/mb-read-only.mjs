@@ -3,7 +3,9 @@ export class ReadOnlyError extends Error {}
 const fail=code=>{throw new ReadOnlyError(code);};
 const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const decimal=x=>typeof x==='string'&&/^\d+(?:\.\d+)?$/.test(x);
-export async function readOnlyProbe({confirmed=false,clientId,clientSecret,transport=fetch}={}){
+export async function readOnlyProbe(options={}){return readAccount(options,false);}
+export async function readBalancesOnly(options={}){return readAccount(options,true);}
+async function readAccount({confirmed=false,clientId,clientSecret,transport=fetch}={},balancesOnly){
  if(confirmed!==true)fail('DISABLED');
  if(typeof clientId!=='string'||typeof clientSecret!=='string'||!clientId||!clientSecret)fail('MISSING_LOCAL_INPUT');
  let token;
@@ -27,6 +29,7 @@ export async function readOnlyProbe({confirmed=false,clientId,clientSecret,trans
   const path='/accounts/'+accounts[0].id;
   const balances=await call('BALANCES',path+'/balances','GET');
   if(!Array.isArray(balances)||!balances.every(b=>obj(b)&&typeof b.symbol==='string'&&/^[A-Za-z0-9_-]{1,30}$/.test(b.symbol)&&[b.available,b.on_hold,b.total].every(decimal)))fail('BALANCES_INVALID_RESPONSE');
+  if(balancesOnly)return {balances:balances.map(b=>({asset:b.symbol,available:b.available,onHold:b.on_hold,total:b.total})),updatedAt:new Date().toISOString()};
   const orders=await call('ORDERS',path+'/orders?size=20','GET');
   if(!obj(orders)||!Array.isArray(orders.items))fail('ORDERS_INVALID_RESPONSE');
   const recent=orders.items.slice(0,20).map(o=>{
