@@ -1,13 +1,30 @@
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
-import {readBalancesOnly} from '../src/mb-read-only.mjs';
+import {readBalancesOnly,ReadOnlyError} from '../src/mb-read-only.mjs';
 import {pathToFileURL} from 'node:url';
 const host='127.0.0.1';
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const guidance=Object.freeze({
+ AUTH:'Autenticação/permissão: confira a validade e a permissão somente leitura da chave no MB.',
+ ACCOUNTS:'Leitura da conta: confirme se existe uma única conta acessível pela chave de leitura.',
+ BALANCES:'Leitura de saldos: verifique a disponibilidade da consulta de saldos no MB.',
+ NETWORK:'Conexão/timeout: confira a conexão local e a disponibilidade do serviço, sem alterar proteções de rede.',
+ FORMAT:'Formato inesperado: a resposta não corresponde ao contrato esperado; solicite revisão técnica.'
+});
+export function classifyFailure(error){
+ const code=error instanceof ReadOnlyError?error.message:'';
+ const stage=/^(AUTH|ACCOUNTS|BALANCES)_(?:HTTP_[1-5][0-9]{2}|NETWORK_ERROR|INVALID_RESPONSE)$/.exec(code)?.[1]??(code==='ACCOUNT_SELECTION_REQUIRED_OR_INVALID'?'ACCOUNTS':'LOCAL');
+ let category='FORMAT';
+ if(/^(AUTH|ACCOUNTS|BALANCES)_NETWORK_ERROR$/.test(code))category='NETWORK';
+ else if(/^(AUTH|ACCOUNTS|BALANCES)_HTTP_(401|403)$/.test(code)||['DISABLED','MISSING_LOCAL_INPUT'].includes(code))category='AUTH';
+ else if(code==='ACCOUNT_SELECTION_REQUIRED_OR_INVALID')category='ACCOUNTS';
+ else if(/^(AUTH|ACCOUNTS|BALANCES)_HTTP_[1-5][0-9]{2}$/.test(code))category=stage;
+ return {stage,category};
+}
 export function renderRealBalances(snapshot){
  const ok=snapshot?.status==='ready';
  const rows=ok?snapshot.balances:[];
- const table=ok&&rows.length?'<table><thead><tr><th>Ativo</th><th>Disponível</th><th>Em ordens</th><th>Total</th></tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+escape(r.asset)+'</th><td>'+escape(r.available)+'</td><td>'+escape(r.onHold)+'</td><td>'+escape(r.total)+'</td></tr>').join('')+'</tbody></table>':ok?'<p>Nenhum ativo retornado.</p>':'<p role="alert">Consulta não disponível. Nenhum saldo atual disponível.</p>';
+ const table=ok&&rows.length?'<table><thead><tr><th>Ativo</th><th>Disponível</th><th>Em ordens</th><th>Total</th></tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+escape(r.asset)+'</th><td>'+escape(r.available)+'</td><td>'+escape(r.onHold)+'</td><td>'+escape(r.total)+'</td></tr>').join('')+'</tbody></table>':ok?'<p>Nenhum ativo retornado.</p>':'<p role="alert">Consulta não disponível. Nenhum saldo atual disponível.</p><p>'+escape(Object.hasOwn(guidance,snapshot?.diagnostic?.category)?guidance[snapshot.diagnostic.category]:guidance.FORMAT)+'</p>';
  const date=ok?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(new Date(snapshot.updatedAt))+' (Brasília)':'Indisponível';
  return '<h1>Conta Mercado Bitcoin — real, somente leitura</h1><p>Consulta pontual. Não é saldo em tempo real contínuo. Negociação bloqueada.</p><p>Horário da consulta: '+escape(date)+'</p>'+table;
 }
@@ -42,15 +59,18 @@ export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('
  server.once('close',()=>{clearTimeout(timer);clear();});return {server,secret};
 }
 export async function querySnapshot(options){
- try{const result=await readBalancesOnly(options);return {status:'ready',...result};}catch{return {status:'error',balances:[],updatedAt:null};}
+ try{const result=await readBalancesOnly(options);return {status:'ready',...result};}catch(error){return {status:'error',balances:[],updatedAt:null,diagnostic:classifyFailure(error)};}
 }
-async function main(){
- if(process.platform!=='win32'||process.env.CI||process.env.GITHUB_ACTIONS||process.stdin.isTTY||process.argv.length!==3||process.argv[2]!=='--local-read-only')throw Error('LOCAL_ONLY');
- let raw='';for await(const chunk of process.stdin){raw+=chunk.toString();if(raw.length>8192)throw Error('INPUT_INVALID');}
+export async function snapshotFromInput(stream,transport=fetch){
+ let raw='';for await(const chunk of stream){raw+=chunk.toString();if(raw.length>8192)throw Error('INPUT_INVALID');}
  const lines=raw.split(/\r?\n/);raw='';
  if(lines.length!==3||lines[2]!==''||!lines[0]||!lines[1])throw Error('INPUT_INVALID');
- const pending=querySnapshot({confirmed:true,clientId:lines[0],clientSecret:lines[1]});lines.fill('');
- const snapshot=await pending;
+ const pending=querySnapshot({confirmed:true,clientId:lines[0],clientSecret:lines[1],transport});lines.fill('');
+ return await pending;
+}
+async function main(){
+ if(process.platform!=='win32'||process.env.CI||process.env.GITHUB_ACTIONS||process.stdin.isTTY||!process.stdout.isTTY||process.argv.length!==3||process.argv[2]!=='--local-read-only')throw Error('LOCAL_ONLY');
+ const snapshot=await snapshotFromInput(process.stdin);
  const {server,secret}=createBalanceSession(snapshot);
  server.on('error',()=>{console.error('LOCAL_SESSION_UNAVAILABLE');process.exitCode=1;});
  server.listen(4786,host,()=>{console.log('Abra http://127.0.0.1:4786/account-real');console.log('Código temporário da sessão: '+secret);console.log('Consulta única, válida por 2 minutos. Ctrl+C encerra.');});
