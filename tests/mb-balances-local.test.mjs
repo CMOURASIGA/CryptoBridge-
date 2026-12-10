@@ -48,7 +48,13 @@ test('loopback snapshot requires local session code, consumes once, no cache', {
   assert.equal((await post(secret,'http://example.invalid')).status,403);
   assert.equal((await post(secret,'null')).status,403);
   assert.equal((await fetch(origin+'/account-real',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code:secret}).toString()})).status,403);
-  assert.equal((await post('é'.repeat(64))).status,403);
+  const malformed='é'+'a'.repeat(63);
+  const oversized='é'.repeat(64);
+  const encodedSize=code=>Buffer.byteLength(new URLSearchParams({code}).toString(),'utf8');
+  assert.ok(encodedSize(malformed)<=256,'malformed code must reach code validation');
+  assert.equal((await post(malformed)).status,403);
+  assert.ok(encodedSize(oversized)>256,'oversized encoded body must reach size guard');
+  assert.equal((await post(oversized)).status,413);
   assert.equal((await post('0'.repeat(64))).status,403);
   const result=await post(secret);assert.equal(result.status,200);assert.match(result.headers.get('cache-control'),/no-store/);assert.equal(result.headers.get('referrer-policy'),'no-referrer');
   const html=await result.text();assert.match(html,/120\.00/);assert.match(html,/somente leitura/);assert.ok(!html.includes('fake-token'));assert.ok(!html.includes('fake-secret'));
