@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {get} from 'node:http';
 import assert from 'node:assert/strict';
 import {accountDemoState,renderAccountDemo} from '../scripts/offline-account-demo.mjs';
 import {createProtectedConfigServer} from '../scripts/offline-config.mjs';
@@ -38,6 +39,18 @@ test('local navigation, read-only fixture routes, no cache or credential require
   }
   assert.equal((await fetch(base+'/account-demo',{method:'POST',body:'{}'})).status,405);
   assert.equal((await fetch(base+'/account-demo?scenario=real')).status,405);
-  assert.equal((await fetch(base+'/account-demo',{headers:{Host:'example.invalid'}})).status,403);
+  // fetch may normalize Host to the URL authority. Use the native HTTP
+  // client and observe the header actually received before asserting denial.
+  let receivedHost;
+  server.prependOnceListener('request',req=>{receivedHost=req.headers.host;});
+  const denied=await new Promise((resolve,reject)=>{
+   const req=get(base+'/account-demo',{headers:{Host:'example.invalid'}},res=>{
+    res.resume();res.once('end',()=>resolve(res.statusCode));res.once('error',reject);
+   });
+   req.setTimeout(3000,()=>req.destroy(Error('HOST_TEST_TIMEOUT')));
+   req.once('error',reject);
+  });
+  assert.equal(receivedHost,'example.invalid','server must receive deliberately invalid Host');
+  assert.equal(denied,403);
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
