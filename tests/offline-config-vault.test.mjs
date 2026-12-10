@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,readFile,readdir,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {createProtectedConfigServer,fixtureVault} from '../scripts/offline-config.mjs';
+test('Windows protected fixture configuration survives subprocess restart and stays separate', {skip:process.platform!=='win32',timeout:120000},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'cb-config-'));const previous=process.env.CB_CONFIG_FIXTURE_TEST_DIR;
+ process.env.CB_CONFIG_FIXTURE_TEST_DIR=dir;
+ const journal=join(dir,'simulation-sentinel.json');await writeFile(journal,'{"mode":"OFFLINE_ONLY","stopped":true}');
+ const sentinel=await readFile(journal);
+ const server=createProtectedConfigServer();
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ try{
+  const page=await fetch(origin);const html=await page.text();
+  const token=html.match(/'X-Config-Token':'([a-f0-9]+)'/)[1];
+  assert.equal((html.match(/type="password"/g)||[]).length,2);
+  const call=async(action,fixture=1,confirmed=true)=>fetch(origin+'/state',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Config-Token':token},body:JSON.stringify({action,fixture,confirmed})});
+  assert.deepEqual(await (await call('status')).json(),{configured:false});
+  assert.equal((await call('save',1,false)).status,400);
+  assert.equal((await call('save',3)).status,400);
+  assert.equal((await fetch(origin+'/state',{method:'POST',body:'{}'})).status,403);
+  assert.deepEqual(await (await call('save')).json(),{configured:true});
+  const encrypted=await readFile(join(dir,'fixture.dpapi'));
+  assert.ok(!encrypted.includes(Buffer.from('DEMO-SECRET-1')));
+  assert.ok(!encrypted.includes(Buffer.from('DEMO-ID-1')));
+  const fresh=spawnSync(process.execPath,['--input-type=module','-e',"import {fixtureVault} from './scripts/offline-config.mjs'; console.log(await fixtureVault('status'))"],{encoding:'utf8',timeout:20000,env:process.env});
+  assert.equal(fresh.status,0);assert.equal(fresh.stdout.trim(),'CONFIGURED');
+  assert.deepEqual(await (await call('save',2)).json(),{configured:true});
+  const second=await readFile(join(dir,'fixture.dpapi'));assert.notDeepEqual(second,encrypted);
+  assert.ok(!second.includes(Buffer.from('DEMO-SECRET-2')));
+  await assert.rejects(fixtureVault('save',['invalid','invalid']),/FIXTURE_ONLY/);
+  assert.deepEqual(await (await call('remove')).json(),{configured:false});
+  assert.equal(await fixtureVault('status'),'NOT_CONFIGURED');
+  assert.deepEqual(await readFile(journal),sentinel);
+  assert.deepEqual(await readdir(dir),['simulation-sentinel.json']);
+ }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));if(previous===undefined)delete process.env.CB_CONFIG_FIXTURE_TEST_DIR;else process.env.CB_CONFIG_FIXTURE_TEST_DIR=previous;await rm(dir,{recursive:true,force:true});}
+});
