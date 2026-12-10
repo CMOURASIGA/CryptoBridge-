@@ -20,4 +20,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Validate Windows PowerShell parser
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/offline-config-vault.ps1'),[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            foreach ($e in $errors) { Write-Host ('PARSE_ERROR line=' + $e.Extent.StartLineNumber + ' id=' + $e.ErrorId) }
+            throw 'VAULT_PARSER_FAILED'
+          }
+          Write-Host 'VAULT_PARSER_PASS'
       - run: node --test tests/offline-config-vault.test.mjs
