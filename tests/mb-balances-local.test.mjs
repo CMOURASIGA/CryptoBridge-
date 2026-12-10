@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {get} from 'node:http';
+import {Readable} from 'node:stream';
 import {readBalancesOnly} from '../src/mb-read-only.mjs';
-import {createBalanceSession,querySnapshot,renderRealBalances} from '../scripts/mb-balances-local.mjs';
+import {createBalanceSession,querySnapshot,renderRealBalances,snapshotFromInput} from '../scripts/mb-balances-local.mjs';
 const base='https://api.mercadobitcoin.net/api/v4';
 const input={confirmed:true,clientId:'fake-id',clientSecret:'fake-secret'};
 function mock(balances=[{symbol:'BRL',available:'100.00',on_hold:'20.00',total:'120.00'}],failure=null){
@@ -28,7 +29,7 @@ test('only authentication, account discovery and balances are requested',async()
 test('denial and malformed balances fail closed without any fictitious fallback',async()=>{
  for(const step of [1,2,3]){
   const m=mock(undefined,step);const s=await querySnapshot({...input,transport:m.transport});
-  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null});assert.equal(m.calls.length,step);
+  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage:['AUTH','ACCOUNTS','BALANCES'][step-1],category:'AUTH'}});assert.equal(m.calls.length,step);
   assert.ok(!renderRealBalances(s).includes('120.00'));
  }
  const invalid=mock([{symbol:'BRL',available:'bad',on_hold:'0',total:'0'}]);
@@ -72,4 +73,34 @@ test('expired snapshot cannot be consumed even with valid code and origin', {tim
   const result=await fetch(origin+'/account-real',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code:secret}).toString()});
   assert.equal(result.status,410);assert.ok(!(await result.text()).includes('<table>'));
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
+test('same stdin entry path categorizes controlled failures without rendering internal details',async()=>{
+ const cases=[
+ ['AUTH','AUTH',0,401],['ACCOUNTS','ACCOUNTS',1,500],['BALANCES','BALANCES',2,500],
+ ['BALANCES','NETWORK',2,'network'],['BALANCES','FORMAT',2,'format'],['ACCOUNTS','ACCOUNTS',1,'selection']
+ ];
+ for(const [stage,category,at,kind] of cases){
+  let calls=0;
+  const transport=async(url,opts)=>{
+   const i=calls++;
+   if(i===at){
+    if(kind==='network')throw Error('PRIVATE_SENTINEL');
+    if(kind==='format')return new Response('PRIVATE_SENTINEL',{headers:{'Content-Type':'application/json'}});
+    if(kind==='selection')return new Response('[]',{headers:{'Content-Type':'application/json'}});
+    return new Response('PRIVATE_SENTINEL',{status:kind});
+   }
+   return new Response(JSON.stringify([{access_token:'fake-token',token_type:'bearer'},[{id:'fake-account'}],[]][i]),{headers:{'Content-Type':'application/json'}});
+  };
+  const s=await snapshotFromInput(Readable.from(['fake-id\r\nfake-secret\r\n']),transport);
+  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage,category}});
+  assert.equal(calls,at+1);
+  const html=renderRealBalances(s);
+  assert.match(html,/Indisponível/);
+  assert.ok(html.includes({AUTH:'Autenticação/permissão',ACCOUNTS:'Leitura da conta',BALANCES:'Leitura de saldos',NETWORK:'Conexão/timeout',FORMAT:'Formato inesperado'}[category]));
+  for(const forbidden of ['PRIVATE_SENTINEL','fake-token','fake-account','fake-secret','fake-id','<table>'])assert.ok(!html.includes(forbidden));
+ }
+ const m=mock();const s=await snapshotFromInput(Readable.from(['fake-id\r\n','fake-secret\r\n']),m.transport);
+ assert.equal(s.status,'ready');assert.equal(m.calls.length,3);assert.match(renderRealBalances(s),/120\.00/);
+ await assert.rejects(snapshotFromInput(Readable.from(['bad']),()=>{throw Error('MUST_NOT_CALL');}),/INPUT_INVALID/);
 });
