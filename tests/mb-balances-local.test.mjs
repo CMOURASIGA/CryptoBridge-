@@ -29,7 +29,7 @@ test('only authentication, account discovery and balances are requested',async()
 test('denial and malformed balances fail closed without any fictitious fallback',async()=>{
  for(const step of [1,2,3]){
   const m=mock(undefined,step);const s=await querySnapshot({...input,transport:m.transport});
-  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage:['AUTH','ACCOUNTS','BALANCES'][step-1],category:'AUTH'}});assert.equal(m.calls.length,step);
+  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage:['AUTH','ACCOUNTS','BALANCES'][step-1],category:'AUTH',reason:'HTTP_403'}});assert.equal(m.calls.length,step);
   assert.ok(!renderRealBalances(s).includes('120.00'));
  }
  const invalid=mock([{symbol:'BRL',available:'bad',on_hold:'0',total:'0'}]);
@@ -93,14 +93,16 @@ test('same stdin entry path categorizes controlled failures without rendering in
    return new Response(JSON.stringify([{access_token:'fake-token',token_type:'bearer'},[{id:'fake-account'}],[]][i]),{headers:{'Content-Type':'application/json'}});
   };
   const s=await snapshotFromInput(Readable.from(['fake-id\r\nfake-secret\r\n']),transport);
-  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage,category}});
+  assert.deepEqual(s,{status:'error',balances:[],updatedAt:null,diagnostic:{stage,category,reason:typeof kind==='number'?'HTTP_'+kind:kind==='network'?'NETWORK_ERROR':kind==='selection'?'ACCOUNT_SELECTION':'INVALID_RESPONSE'}});
   assert.equal(calls,at+1);
   const html=renderRealBalances(s);
   assert.match(html,/Indisponível/);
-  assert.ok(html.includes({AUTH:'Autenticação/permissão',ACCOUNTS:'Leitura da conta',BALANCES:'Leitura de saldos',NETWORK:'Conexão/timeout',FORMAT:'Formato inesperado'}[category]));
+  assert.ok(html.includes({AUTH:'Token',ACCOUNTS:'Conta',BALANCES:'Saldos'}[stage]));
+  assert.ok(html.includes(s.diagnostic.reason));
   for(const forbidden of ['PRIVATE_SENTINEL','fake-token','fake-account','fake-secret','fake-id','<table>'])assert.ok(!html.includes(forbidden));
  }
  const m=mock();const s=await snapshotFromInput(Readable.from(['fake-id\r\n','fake-secret\r\n']),m.transport);
  assert.equal(s.status,'ready');assert.equal(m.calls.length,3);assert.match(renderRealBalances(s),/120\.00/);
- await assert.rejects(snapshotFromInput(Readable.from(['bad']),()=>{throw Error('MUST_NOT_CALL');}),/INPUT_INVALID/);
+ const bad=await snapshotFromInput(Readable.from(['bad']),()=>{assert.fail('MUST_NOT_CALL');});
+ assert.equal(bad.diagnostic.reason,'LOCAL_FAILURE');
 });
