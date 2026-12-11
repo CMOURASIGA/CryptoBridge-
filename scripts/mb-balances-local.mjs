@@ -1,3 +1,4 @@
+import {withLocalInput} from './mb-local-input.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readBalancesOnly,ReadOnlyError} from '../src/mb-read-only.mjs';
@@ -19,12 +20,25 @@ export function classifyFailure(error){
  else if(/^(AUTH|ACCOUNTS|BALANCES)_HTTP_(401|403)$/.test(code)||['DISABLED','MISSING_LOCAL_INPUT'].includes(code))category='AUTH';
  else if(code==='ACCOUNT_SELECTION_REQUIRED_OR_INVALID')category='ACCOUNTS';
  else if(/^(AUTH|ACCOUNTS|BALANCES)_HTTP_[1-5][0-9]{2}$/.test(code))category=stage;
- return {stage,category};
+ const http=/^(?:AUTH|ACCOUNTS|BALANCES)_HTTP_([1-5][0-9]{2})$/.exec(code)?.[1];
+ const reason=http?'HTTP_'+http:stage==='LOCAL'?'LOCAL_FAILURE':code.endsWith('_NETWORK_ERROR')?'NETWORK_ERROR':code==='ACCOUNT_SELECTION_REQUIRED_OR_INVALID'?'ACCOUNT_SELECTION':'INVALID_RESPONSE';
+ return {stage,category,reason};
+}
+export function diagnosticText(d){
+ const stage=({AUTH:'Token',ACCOUNTS:'Conta',BALANCES:'Saldos',LOCAL:'Local'})[d?.stage]??'Local';
+ const reason=/^HTTP_[1-5][0-9]{2}$/.test(d?.reason??'')?d.reason:['LOCAL_FAILURE','NETWORK_ERROR','ACCOUNT_SELECTION','INVALID_RESPONSE'].includes(d?.reason)?d.reason:'LOCAL_FAILURE';
+ let help=Object.hasOwn(guidance,d?.category)?guidance[d.category]:guidance.FORMAT;
+ if(reason==='LOCAL_FAILURE')help='Falha local de entrada ou execução; confira o terminal e a instalação, sem compartilhar a chave.';
+ if(reason==='HTTP_401'||reason==='HTTP_403'){
+  if(stage==='Token')help=reason==='HTTP_401'?'Token recusado: confira identificador, segredo e validade no site oficial.':'Token proibido: confirme a autorização da chave somente leitura com o MB.';
+  else help=reason==='HTTP_401'?'Autenticação não aceita nesta etapa após emissão do token; confirme com o MB.':'Permissão negada nesta etapa após emissão do token; confirme a permissão de leitura correspondente com o MB.';
+ }
+ return stage+' | '+reason+' | '+help;
 }
 export function renderRealBalances(snapshot){
  const ok=snapshot?.status==='ready';
  const rows=ok?snapshot.balances:[];
- const table=ok&&rows.length?'<table><thead><tr><th>Ativo</th><th>Disponível</th><th>Em ordens</th><th>Total</th></tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+escape(r.asset)+'</th><td>'+escape(r.available)+'</td><td>'+escape(r.onHold)+'</td><td>'+escape(r.total)+'</td></tr>').join('')+'</tbody></table>':ok?'<p>Nenhum ativo retornado.</p>':'<p role="alert">Consulta não disponível. Nenhum saldo atual disponível.</p><p>'+escape(Object.hasOwn(guidance,snapshot?.diagnostic?.category)?guidance[snapshot.diagnostic.category]:guidance.FORMAT)+'</p>';
+ const table=ok&&rows.length?'<table><thead><tr><th>Ativo</th><th>Disponível</th><th>Em ordens</th><th>Total</th></tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+escape(r.asset)+'</th><td>'+escape(r.available)+'</td><td>'+escape(r.onHold)+'</td><td>'+escape(r.total)+'</td></tr>').join('')+'</tbody></table>':ok?'<p>Nenhum ativo retornado.</p>':'<p role="alert">Consulta não disponível. Nenhum saldo atual disponível.</p><p>'+escape(diagnosticText(snapshot?.diagnostic))+'</p>';
  const date=ok?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(new Date(snapshot.updatedAt))+' (Brasília)':'Indisponível';
  return '<h1>Conta Mercado Bitcoin — real, somente leitura</h1><p>Consulta pontual. Não é saldo em tempo real contínuo. Negociação bloqueada.</p><p>Horário da consulta: '+escape(date)+'</p>'+table;
 }
@@ -62,11 +76,8 @@ export async function querySnapshot(options){
  try{const result=await readBalancesOnly(options);return {status:'ready',...result};}catch(error){return {status:'error',balances:[],updatedAt:null,diagnostic:classifyFailure(error)};}
 }
 export async function snapshotFromInput(stream,transport=fetch){
- let raw='';for await(const chunk of stream){raw+=chunk.toString();if(raw.length>8192)throw Error('INPUT_INVALID');}
- const lines=raw.split(/\r?\n/);raw='';
- if(lines.length!==3||lines[2]!==''||!lines[0]||!lines[1])throw Error('INPUT_INVALID');
- const pending=querySnapshot({confirmed:true,clientId:lines[0],clientSecret:lines[1],transport});lines.fill('');
- return await pending;
+ try{return await withLocalInput(stream,querySnapshot,transport);}
+ catch(error){return {status:'error',balances:[],updatedAt:null,diagnostic:classifyFailure(error)};}
 }
 async function main(){
  if(process.platform!=='win32'||process.env.CI||process.env.GITHUB_ACTIONS||process.stdin.isTTY||!process.stdout.isTTY||process.argv.length!==3||process.argv[2]!=='--local-read-only')throw Error('LOCAL_ONLY');
