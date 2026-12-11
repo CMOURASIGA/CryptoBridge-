@@ -1,0 +1,23 @@
+name: MB local loss alert
+on:
+  push:
+    branches: [feature/local-loss-alert]
+    paths:
+      - 'scripts/mb-loss-alert.mjs'
+      - 'scripts/mb-balances-local.mjs'
+      - 'tests/mb-loss-alert.test.mjs'
+      - '.github/workflows/mb-loss-alert.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/mb-loss-alert.test.mjs
