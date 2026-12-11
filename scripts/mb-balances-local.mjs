@@ -1,3 +1,4 @@
+import {lossMarkup} from './mb-loss-alert.mjs';
 import {publicPreviewQuote,previewMarkup} from './mb-order-preview.mjs';
 import {withLocalInput} from './mb-local-input.mjs';
 import {createServer} from 'node:http';
@@ -45,17 +46,27 @@ export function renderRealBalances(snapshot){
 }
 // No credentials or access token enter this HTTP server. Only an ephemeral
 // snapshot is held in process memory; it expires and can be consumed once.
-export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('hex'),ttlMs=120000,quote=null}={}){
+export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('hex'),ttlMs=120000,quote=null,lossEnabled=false,quoteReader=publicPreviewQuote,monitorMs=1800000}={}){
  let current=snapshot;const deadline=Date.now()+ttlMs;
+ const lossAccess=randomBytes(32).toString('hex');let monitorDeadline=0,lastPoll=0,pollBusy=false;
  const clear=()=>{current=null;};
  const timer=setTimeout(clear,ttlMs);timer.unref();
- const server=createServer((req,res)=>{
+ const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store, no-cache, must-revalidate');res.setHeader('Pragma','no-cache');
   res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   const end=(code,body='')=>{res.writeHead(code,{'Content-Type':'text/html; charset=utf-8'});res.end(body);};
   const origin='http://'+host+':'+req.socket.localPort;
   if(req.socket.remoteAddress!==host||req.headers.host!==host+':'+req.socket.localPort)return end(403);
+  if(lossEnabled&&req.method==='POST'&&req.url==='/loss-quote'){
+   const key=req.headers['x-loss-session'];
+   if(req.headers.origin!==origin||typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key)||!timingSafeEqual(Buffer.from(key),Buffer.from(lossAccess)))return end(403);
+   if(Date.now()>=monitorDeadline)return end(410);
+   if(pollBusy||Date.now()-lastPoll<25000)return end(429);
+   lastPoll=Date.now();pollBusy=true;
+   try{let fresh=null;try{fresh=await quoteReader();}catch{}if(Date.now()>=monitorDeadline)return end(410);res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(fresh));}finally{pollBusy=false;}
+   return;
+  }
   if(req.method==='GET'&&req.url==='/account-real'){res.setHeader('Referrer-Policy','same-origin');return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conta real | CryptoBridge</title><h1>Conta Mercado Bitcoin — somente leitura</h1><p>Digite o código de sessão mostrado no terminal local (não é a chave da corretora).</p><form action="/account-real" method="post" autocomplete="off"><input type="password" name="code" autocomplete="off" required maxlength="64"><button>Exibir consulta</button></form>');}
   if(req.method!=='POST'||req.url!=='/account-real')return end(405);
   if(req.headers.origin!==origin||req.headers['content-type']!=='application/x-www-form-urlencoded')return end(403);
@@ -68,8 +79,10 @@ export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('
    if(form.size!==1||!/^[a-f0-9]{64}$/.test(value)||value.length!==secret.length||!timingSafeEqual(Buffer.from(value,'utf8'),Buffer.from(secret,'utf8')))return end(403);
    if(!current||Date.now()>=deadline){clear();return end(410,'Consulta expirada ou já exibida. Execute novamente no terminal.');}
    const nonce=randomBytes(32).toString('hex');
-   const html=renderRealBalances(current)+previewMarkup(current,quote).replace('<script id="preview-script">','<script nonce="'+nonce+'">');clear();
-   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+   const enabled=lossEnabled&&current.status==='ready';
+   if(enabled)monitorDeadline=Date.now()+monitorMs;
+   const html=renderRealBalances(current)+previewMarkup(current,quote).replace('<script id="preview-script">','<script nonce="'+nonce+'">')+(enabled?lossMarkup(current,quote,lossAccess).replace('<script id="loss-script">','<script nonce="'+nonce+'">'):'');clear();
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; connect-src "+(enabled?"'self'":"'none'")+"; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
    return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conta real | CryptoBridge</title><style>body{font:16px system-ui;max-width:900px;margin:32px auto;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}</style>'+html+'<p>Feche esta página após comparar. Para nova consulta, execute novamente o procedimento local.</p>');
   });
  });
@@ -86,9 +99,9 @@ async function main(){
  if(process.platform!=='win32'||process.env.CI||process.env.GITHUB_ACTIONS||process.stdin.isTTY||!process.stdout.isTTY||process.argv.length!==3||process.argv[2]!=='--local-read-only')throw Error('LOCAL_ONLY');
  const snapshot=await snapshotFromInput(process.stdin);
  const quote=snapshot.status==='ready'?await publicPreviewQuote():null;
- const {server,secret}=createBalanceSession(snapshot,{quote});
+ const {server,secret}=createBalanceSession(snapshot,{quote,lossEnabled:true});
  server.on('error',()=>{console.error('LOCAL_SESSION_UNAVAILABLE');process.exitCode=1;});
- server.listen(4786,host,()=>{console.log('Abra http://127.0.0.1:4786/account-real');console.log('Código temporário da sessão: '+secret);console.log('Consulta única, válida por 2 minutos. Ctrl+C encerra.');});
- const timer=setTimeout(()=>{server.closeAllConnections();server.close();},120000);timer.unref();
+ server.listen(4786,host,()=>{console.log('Abra http://127.0.0.1:4786/account-real');console.log('Código temporário da sessão: '+secret);console.log('Código de abertura válido por 2 minutos; monitor local de posição fixa por até 30 minutos. Ctrl+C encerra.');});
+ const timer=setTimeout(()=>{server.closeAllConnections();server.close();},1920000);timer.unref();
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{console.error('LOCAL_QUERY_FAILED');process.exitCode=1;});
