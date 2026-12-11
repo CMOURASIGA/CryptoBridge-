@@ -1,3 +1,4 @@
+import {publicPreviewQuote,previewMarkup} from './mb-order-preview.mjs';
 import {withLocalInput} from './mb-local-input.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
@@ -44,7 +45,7 @@ export function renderRealBalances(snapshot){
 }
 // No credentials or access token enter this HTTP server. Only an ephemeral
 // snapshot is held in process memory; it expires and can be consumed once.
-export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('hex'),ttlMs=120000}={}){
+export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('hex'),ttlMs=120000,quote=null}={}){
  let current=snapshot;const deadline=Date.now()+ttlMs;
  const clear=()=>{current=null;};
  const timer=setTimeout(clear,ttlMs);timer.unref();
@@ -66,7 +67,9 @@ export function createBalanceSession(snapshot,{secret=randomBytes(32).toString('
    const value=form.get('code')??'';
    if(form.size!==1||!/^[a-f0-9]{64}$/.test(value)||value.length!==secret.length||!timingSafeEqual(Buffer.from(value,'utf8'),Buffer.from(secret,'utf8')))return end(403);
    if(!current||Date.now()>=deadline){clear();return end(410,'Consulta expirada ou já exibida. Execute novamente no terminal.');}
-   const html=renderRealBalances(current);clear();
+   const nonce=randomBytes(32).toString('hex');
+   const html=renderRealBalances(current)+previewMarkup(current,quote).replace('<script id="preview-script">','<script nonce="'+nonce+'">');clear();
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
    return end(200,'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conta real | CryptoBridge</title><style>body{font:16px system-ui;max-width:900px;margin:32px auto;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}</style>'+html+'<p>Feche esta página após comparar. Para nova consulta, execute novamente o procedimento local.</p>');
   });
  });
@@ -82,7 +85,8 @@ export async function snapshotFromInput(stream,transport=fetch){
 async function main(){
  if(process.platform!=='win32'||process.env.CI||process.env.GITHUB_ACTIONS||process.stdin.isTTY||!process.stdout.isTTY||process.argv.length!==3||process.argv[2]!=='--local-read-only')throw Error('LOCAL_ONLY');
  const snapshot=await snapshotFromInput(process.stdin);
- const {server,secret}=createBalanceSession(snapshot);
+ const quote=snapshot.status==='ready'?await publicPreviewQuote():null;
+ const {server,secret}=createBalanceSession(snapshot,{quote});
  server.on('error',()=>{console.error('LOCAL_SESSION_UNAVAILABLE');process.exitCode=1;});
  server.listen(4786,host,()=>{console.log('Abra http://127.0.0.1:4786/account-real');console.log('Código temporário da sessão: '+secret);console.log('Consulta única, válida por 2 minutos. Ctrl+C encerra.');});
  const timer=setTimeout(()=>{server.closeAllConnections();server.close();},120000);timer.unref();
